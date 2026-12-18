@@ -5,7 +5,7 @@ import { Subscription } from 'rxjs';
 
 import { Firestore, doc, getDoc } from '@angular/fire/firestore';
 import { CardService, CustomsCard } from '../card.service';
-import { cardScanLink } from '../card-link';
+import { cardFromToken, cardScanLink } from '../card-link';
 
 import QRCodeStyling from 'qr-code-styling';
 
@@ -26,6 +26,9 @@ export class PdfCardComponent implements OnInit, OnDestroy {
   card: CustomsCard | null = null;
   qrData: string = '';
   qrCode!: QRCodeStyling;
+  /** Saved entries "Download PDF" opens this page with ?print=1. */
+  private autoPrint = false;
+  private autoPrintDone = false;
   ngOnInit(): void {
     document.body.classList.add('pdf-mode');
     this.loadCard();
@@ -37,6 +40,7 @@ export class PdfCardComponent implements OnInit, OnDestroy {
   }
 
   async loadCard() {
+    this.autoPrint = this.route.snapshot.queryParamMap.get('print') === '1';
     const id = this.route.snapshot.paramMap.get('id');
 
     // No id in the URL — this is the generic print view, not a
@@ -58,6 +62,14 @@ export class PdfCardComponent implements OnInit, OnDestroy {
       console.error(' Firebase load error:', error);
     }
 
+    // Same entry saved in this browser (Saved entries list) — use its
+    // exact saved copy if the Firestore record cannot be loaded.
+    const local = cardFromToken(id);
+    if (local) {
+      this.showCard(local);
+      return;
+    }
+
     this.cardSub = this.cardService.card$.subscribe(card => this.showCard(card));
   }
 
@@ -71,10 +83,21 @@ export class PdfCardComponent implements OnInit, OnDestroy {
     this.qrData = await cardScanLink(card);
     const key = new URL(this.qrData).searchParams.get('id');
     void this.cardService.publish({ ...card, qrData: this.qrData }, key);
-    setTimeout(() => this.createQRCode());
+    setTimeout(() => {
+      this.createQRCode();
+      if (this.autoPrint && !this.autoPrintDone) {
+        this.autoPrintDone = true;
+        // Give the QR, fonts and images a moment to render so the
+        // downloaded PDF is the same complete card as Print / Save PDF.
+        setTimeout(() => this.print(), 900);
+      }
+    });
   }
 
   print(): void {
+    if (this.card?.cardNumber) {
+      document.title = `card-${this.card.cardNumber.replace(/[^\w-]+/g, '-')}`;
+    }
     window.print();
   }
 
